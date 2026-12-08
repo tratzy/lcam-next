@@ -2,7 +2,9 @@ package id.lyytzy.lcam.camera
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Bundle
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -33,15 +35,23 @@ import java.util.concurrent.Executors
 fun CameraScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var hasPermission by remember { mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) arrayOf(Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        else arrayOf(Manifest.permission.CAMERA)
+    }
+    var hasPermission by remember {
+        mutableStateOf(requiredPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED })
+    }
     var front by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var message by remember { mutableStateOf("AI belum tersedia — foto disimpan tanpa perubahan.") }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasPermission = it }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        hasPermission = requiredPermissions.all { results[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
+    }
     val controller = remember(context) { LifecycleCameraController(context).apply { setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS) } }
     val executor = remember { Executors.newSingleThreadExecutor() }
 
-    LaunchedEffect(hasPermission) { if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(hasPermission) { if (!hasPermission) permissionLauncher.launch(requiredPermissions) }
     DisposableEffect(controller, lifecycleOwner) {
         controller.bindToLifecycle(lifecycleOwner)
         controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
@@ -78,7 +88,7 @@ fun CameraScreen() {
         } else {
             Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("Izin kamera diperlukan untuk mengambil foto.", color = Color.White)
-                Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) { Text("Izinkan kamera") }
+                Button(onClick = { permissionLauncher.launch(requiredPermissions) }) { Text("Izinkan kamera") }
             }
         }
     }
@@ -91,8 +101,10 @@ private fun capture(context: android.content.Context, controller: LifecycleCamer
     controller.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
             ProcessingQueue.enqueue(context, temporary)
-            report("Foto masuk antrean pemrosesan • fallback original")
+            Handler(Looper.getMainLooper()).post { report("Foto masuk antrean pemrosesan • fallback original") }
         }
-        override fun onError(exception: ImageCaptureException) { report("Pengambilan foto gagal: ${exception.message ?: "error kamera"}") }
+        override fun onError(exception: ImageCaptureException) {
+            Handler(Looper.getMainLooper()).post { report("Pengambilan foto gagal: ${exception.message ?: "error kamera"}") }
+        }
     })
 }
