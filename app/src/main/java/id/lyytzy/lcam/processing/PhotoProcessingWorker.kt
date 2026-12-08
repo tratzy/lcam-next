@@ -18,7 +18,7 @@ class PhotoProcessingWorker(context: Context, params: WorkerParameters) : Corout
         setStage(ProcessingStage.ANALYZING)
         val output = File(applicationContext.filesDir, "exports/${source.nameWithoutExtension}-processed.jpg")
         output.parentFile?.mkdirs()
-        val result = PassthroughPhotoProcessor().process(applicationContext, source, output) { setStage(it) }
+        val result = LiteRtNafNetPhotoProcessor().process(applicationContext, source, output) { setStage(it) }
         val fileToPublish = when (result) {
             is ProcessingResult.Success -> result.output
             is ProcessingResult.Fallback -> result.original
@@ -26,12 +26,10 @@ class PhotoProcessingWorker(context: Context, params: WorkerParameters) : Corout
         setStage(ProcessingStage.EXPORTING)
         val uri = publish(fileToPublish) ?: run { setStage(ProcessingStage.FAILED); return@withContext Result.failure() }
         setStage(ProcessingStage.COMPLETED)
-        Result.success(androidx.work.workDataOf(KEY_OUTPUT_URI to uri.toString(), KEY_USED_AI to (result is ProcessingResult.Success && result.usedAi)))
+        Result.success(androidx.work.workDataOf(KEY_OUTPUT_URI to uri.toString(), KEY_USED_AI to (result is ProcessingResult.Success && result.usedAi), KEY_FALLBACK_REASON to ((result as? ProcessingResult.Fallback)?.reason ?: "")))
     }
 
-    private suspend fun setStage(stage: ProcessingStage) {
-        setProgress(androidx.work.workDataOf(KEY_STAGE to stage.name))
-    }
+    private suspend fun setStage(stage: ProcessingStage) { setProgress(androidx.work.workDataOf(KEY_STAGE to stage.name)) }
 
     private fun publish(file: File): Uri? {
         val resolver = applicationContext.contentResolver
@@ -43,23 +41,13 @@ class PhotoProcessingWorker(context: Context, params: WorkerParameters) : Corout
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
         }
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        } else {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        }
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val uri = resolver.insert(collection, values) ?: return null
         return try {
-            resolver.openOutputStream(uri)?.use { output -> file.inputStream().use { it.copyTo(output) } }
-                ?: throw IllegalStateException("Output stream unavailable")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            }
+            resolver.openOutputStream(uri)?.use { stream -> file.inputStream().use { it.copyTo(stream) } } ?: error("Output stream unavailable")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
             uri
-        } catch (e: Exception) {
-            resolver.delete(uri, null, null)
-            null
-        }
+        } catch (e: Exception) { resolver.delete(uri, null, null); null }
     }
 
     companion object {
@@ -67,5 +55,6 @@ class PhotoProcessingWorker(context: Context, params: WorkerParameters) : Corout
         const val KEY_OUTPUT_URI = "output_uri"
         const val KEY_STAGE = "processing_stage"
         const val KEY_USED_AI = "used_ai"
+        const val KEY_FALLBACK_REASON = "fallback_reason"
     }
 }
