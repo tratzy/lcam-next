@@ -1,2 +1,0 @@
-MODEL_LICENSE: MIT (https://github.com/megvii-research/NAFNet/blob/main/LICENSE)
-This path is a placeholder. The model binary is distributed from Hugging Face, not included in this Git commit. Download: https://huggingface.co/litert-community/NAFNet-SIDD-width32-LiteRT/resolve/780c44a552597e7befb66f97ac71d2b44ad0fbc6/nafnet_sidd_width32_fp16.tflite
