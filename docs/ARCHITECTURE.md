@@ -1,30 +1,35 @@
 # Arsitektur LCAM (fondasi awal)
 
-## Alur foto saat ini
+## Alur foto
 
 ```text
-CameraX ImageCapture
+CameraX ImageCapture (quality mode + highest available selector)
   -> app-private files/originals/capture-*.jpg
-  -> WorkManager OneTimeWorkRequest (unik per foto)
-  -> PhotoProcessor interface
-  -> PassthroughPhotoProcessor (no model bundled; returns explicit fallback)
-  -> MediaStore Pictures/LCAM (new output row; pending until bytes copied on API 29+)
+  -> WorkManager OneTimeWorkRequest per photo
+  -> LiteRtNafNetPhotoProcessor
+  -> download pinned NAFNet-SIDD-width32 LiteRT model; size and SHA-256 verification
+  -> GPU + CPU fallback denoising, 256x256 RGB NCHW [0,1] tiles
+  -> new JPEG output (quality 96)
+  -> MediaStore Pictures/LCAM (pending until copied on API 29+)
 ```
 
-Original tidak ditimpa. WorkManager mempertahankan pekerjaan antrean ketika proses aplikasi berakhir; file sumber berada di `filesDir`, bukan cache. Worker menyimpan tahap melalui WorkManager progress: `ANALYZING`, `DENOISING`, `ENHANCING`, `COLOR_GRADING`, `EXPORTING`, `COMPLETED`/`FAILED`. `CAPTURING` merepresentasikan tahap UI/capture; saat ini status capturing belum được persist ke worker. Implementasi `PhotoProcessor` placeholder melaporkan tahap berurutan namun tidak mentransformasikan gambar, lalu worker mengekspor original sebagai fallback.
+Original tidak ditimpa. Source berada di `filesDir`, bukan cache; WorkManager mempertahankan queue melewati process death. Model (MIT upstream NAFNet) diunduh ke direktori privat non-backup saat pemrosesan pertama; model pinned pada revision dan hash, bukan bagian dari APK. Inferensi LiteRT 2.4.1 memakai GPU dengan CPU fallback. Tensor model memuat satu tile 256x256 dengan overlap 32 px; area tengah disalin untuk menekan seam. Pemeriksaan resolusi/estimasi heap mencegah decode foto lebih dari batas 16 MP atau estimasi RAM yang melewati ambang. Foto memori-unsafe/model gagal/unduhan gagal diekspor sebagai original dengan alasan fallback dan `used_ai=false`. File hasil AI merupakan JPEG baru q96. Progress Worker memuat status pipeline; `CAPTURING` hanya merepresentasikan UI capture.
+
+Denoiser bukan deblur/upscaler. Stage `COLOR_GRADING` sekarang pass-through, tanpa LUT/color model. Tak ada klaim fitur itu aktif.
 
 ## Batas layer
 
-- UI Compose hanya mengendalikan lifecycle kamera dan mengirim hasil capture ke antrean.
-- CameraX `LifecycleCameraController` menyatukan preview, analysis, image capture, selector kamera, zoom dan flash.
-- `ProcessingQueue` membentuk satu work request per original.
-- `PhotoProcessor` adalah seam untuk implementasi CPU/GPU/ML; model, lisensi, memori maksimum, batching, dan kriteria kualitas belum diputuskan.
-- Worker memiliki ekspor MediaStore dan menangani kegagalan insert/copy dengan menghapus row parsial.
+- UI Compose mengikat lifecycle kamera dan memasukkan hasil capture ke queue.
+- CameraX controller menangani preview, capture, selector kamera, zoom dan flash.
+- CameraX diminta `CAPTURE_MODE_MAXIMIZE_QUALITY` dan `HIGHEST_AVAILABLE_STRATEGY`; kamera dapat memilih resolusi aktual yang berbeda.
+- `ProcessingQueue` membuat unique work per foto.
+- `PhotoProcessor` adalah batas abstraksi. `LiteRtNafNetPhotoProcessor` melakukan denoise; runtime LiteRT dan GPU accelerator dideklarasikan terpisah.
+- Worker mengekspor dengan MediaStore, menghapus row parsial jika salin gagal.
 
-## Tahap berikutnya
+## Berikutnya
 
-1. Tambahkan tes perangkat dan validasi lifecycle/permission serta MediaStore pada API 26 dan 29+.
-2. Rancang katalog kemampuan Camera2 per kamera, lalu tampilkan hanya kontrol yang dilaporkan hardware.
-3. Pilih model enhancement/LUT yang lisensi, ukuran, input/output, konsumsi memori dan kualitasnya sudah dievaluasi; implementasikan adapter CPU dahulu dan GPU hanya setelah capability check.
-4. Tambahkan persistensi status untuk riwayat UI, retry policy eksplisit, pembersihan original berdasarkan retensi, dan penanganan storage penuh.
-5. Bangun fitur mode kamera dan galeri dari hasil pengujian perangkat nyata.
+1. Uji UI/camera lifecycle, izin dan MediaStore pada API 26 dan 29+; cocokkan input/output AI di perangkat target.
+2. Bandingkan hasil pada kamera target; performa GPU/CPU dan dukungan model bervariasi antarperangkat.
+3. Bangun katalog karakteristik Camera2 sehingga kontrol hanya muncul bila didukung hardware.
+4. Evaluasi model berlisensi untuk deblur, super-resolution dan LUT; NAFNet ini hanya denoise.
+5. Persist status/progress untuk galeri, policy retry dan pembersihan original.

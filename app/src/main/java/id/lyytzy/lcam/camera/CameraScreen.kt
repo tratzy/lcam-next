@@ -37,44 +37,32 @@ import java.util.concurrent.Executors
 fun CameraScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) arrayOf(Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE)
-        else arrayOf(Manifest.permission.CAMERA)
-    }
+    val requiredPermissions = remember { if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) arrayOf(Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE) else arrayOf(Manifest.permission.CAMERA) }
     var hasPermission by remember { mutableStateOf(requiredPermissions.all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) }
     var front by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var isCapturing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("Capture kualitas maksimum • denoise AI lokal") }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
-        hasPermission = requiredPermissions.all { results[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
-    }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results -> hasPermission = requiredPermissions.all { results[it] == true || ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED } }
     val controller = remember(context) {
         LifecycleCameraController(context).apply {
-            setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
+            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
             setImageCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             setImageCaptureResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY).build())
         }
     }
     val executor = remember { Executors.newSingleThreadExecutor() }
     LaunchedEffect(hasPermission) { if (!hasPermission) permissionLauncher.launch(requiredPermissions) }
-    DisposableEffect(controller, lifecycleOwner) {
-        controller.bindToLifecycle(lifecycleOwner)
-        controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
-        onDispose { controller.unbind() }
-    }
+    DisposableEffect(controller, lifecycleOwner) { controller.bindToLifecycle(lifecycleOwner); controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA; onDispose { controller.unbind() } }
     LaunchedEffect(front, hasPermission) { if (hasPermission) controller.cameraSelector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA }
-    DisposableEffect(controller) {
-        controller.setImageAnalysisAnalyzer(executor) { image -> image.close() }
-        onDispose { controller.clearImageAnalysisAnalyzer(); executor.shutdown() }
-    }
+    DisposableEffect(executor) { onDispose { executor.shutdown() } }
     Box(Modifier.fillMaxSize().background(Color(0xFF070B10))) {
         if (hasPermission) {
             AndroidView(modifier = Modifier.fillMaxSize(), factory = { view -> PreviewView(view).apply { this.controller = controller; scaleType = PreviewView.ScaleType.FILL_CENTER } })
             Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("LCAM  •  AUTO", style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    Surface(color = Color.Black.copy(alpha = .42f), shape = RoundedCornerShape(30.dp)) { Text("●  ORIGINAL → PROSES", Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = Color.White) }
+                    Surface(color = Color.Black.copy(alpha = .42f), shape = RoundedCornerShape(30.dp)) { Text("●  ORIGINAL → AI PROSES", Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = Color.White) }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(message, color = Color.White, style = MaterialTheme.typography.labelMedium)
@@ -101,12 +89,9 @@ private fun capture(context: android.content.Context, controller: LifecycleCamer
     controller.takePicture(ImageCapture.OutputFileOptions.Builder(temporary).build(), executor, object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
             try {
-                val length = temporary.length()
                 val requestId = ProcessingQueue.enqueue(context, temporary)
-                Handler(Looper.getMainLooper()).post { report("Capture ${length / 1024} KB • AI queue #${requestId.toString().take(8)}") }
-            } catch (e: Exception) {
-                Handler(Looper.getMainLooper()).post { report("Original tersimpan; antrean AI gagal: ${e.message ?: "error"}") }
-            }
+                Handler(Looper.getMainLooper()).post { report("Foto ${temporary.length() / 1024} KB • antrean AI #${requestId.toString().take(8)}") }
+            } catch (e: Exception) { Handler(Looper.getMainLooper()).post { report("Original tersimpan; antrean AI gagal: ${e.message ?: "error"}") } }
         }
         override fun onError(exception: ImageCaptureException) {
             temporary.delete()

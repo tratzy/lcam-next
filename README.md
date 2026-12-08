@@ -1,29 +1,32 @@
 # LCAM — kamera komputasional Android
 
-LCAM adalah fondasi aplikasi kamera Android native ber-package `id.lyytzy.lcam` (Kotlin, Jetpack Compose, min API 26). Repo ini **tidak** mengubah repo lama `tratzy/lcam`.
+LCAM adalah aplikasi kamera Android native ber-package `id.lyytzy.lcam` (Kotlin, Jetpack Compose, min API 26). Repo ini **tidak** mengubah repo lama `tratzy/lcam`.
 
 ## Implementasi saat ini
 
-- Tampilan Compose bertema gelap dengan permukaan translusen bergaya Liquid Glass, navigasi Kamera/Galeri/Pengaturan.
-- Preview CameraX, analisis frame dasar (frame ditutup tanpa inferensi), pindah kamera depan/belakang, zoom digital, flash, dan capture JPEG.
-- Foto asli ditulis ke penyimpanan privat aplikasi, lalu antrean WorkManager menerbitkan hasil sebagai file baru di `Pictures/LCAM`. Baris MediaStore baru ditandai pending selama ekspor pada Android 10+.
-- Status pipeline tersedia sebagai `ProcessingStage`; worker memublikasikan progres dan bertahan melewati penghentian proses aplikasi melalui WorkManager.
-- Pemroses foto memakai interface `PhotoProcessor` agar backend on-device dapat dipasang kemudian.
+- Compose dark UI bergaya Liquid Glass dengan tab Kamera/Galeri/Pengaturan.
+- CameraX preview, kamera depan/belakang, zoom dan flash; capture JPEG meminta `CAPTURE_MODE_MAXIMIZE_QUALITY` dan `HIGHEST_AVAILABLE_STRATEGY`. Ukuran nyata tetap ditentukan perangkat.
+- Original disimpan di direktori privat aplikasi dan tidak ditimpa. WorkManager menjalankan denoise lalu menulis hasil sebagai file baru ke `Pictures/LCAM`.
+- `LiteRtNafNetPhotoProcessor` melakukan inferensi denoise NAFNet-SIDD-width32 dengan LiteRT GPU dan CPU fallback. Bobot diunduh pada penggunaan pertama, lalu ukuran dan SHA-256 diverifikasi.
 
-## Batasan yang disengaja
+## Model, privasi, dan batasan kualitas
 
-Build awal **belum berisi model AI**, ONNX/LiteRT, OpenCV, GPU delegate, atau LUT. Karena itu denoise, detail recovery, sharpening, exposure/color correction dan grading **belum dijalankan**. Implementasi sekarang mengekspor byte foto asli sebagai fallback tanpa perubahan; UI juga menyatakan batasan tersebut. Tidak ada klaim pemrosesan AI aktif.
+Model: [NAFNet-SIDD-width32 LiteRT](https://huggingface.co/litert-community/NAFNet-SIDD-width32-LiteRT), revision `780c44a552597e7befb66f97ac71d2b44ad0fbc6`, bobot 62,454,048 byte. Lisensi model card: MIT (mengacu [lisensi upstream NAFNet](https://github.com/megvii-research/NAFNet/blob/main/LICENSE)); runtime `litert` dan `litert-gpu` versi 2.4.1 berlisensi Apache-2.0. Model tidak masuk APK/repo; unduhan pertama perlu internet dan sekitar 63 MB. Aplikasi memverifikasi hash SHA-256 `f8fbaa422411683c53e802cf7cc7cf9be0a0de00886ad4af057232e26b172a0c` sebelum memakainya.
 
-Fitur kamera yang belum disediakan termasuk mode Pro/manual, ISO/shutter/WB, selector resolusi/aspect, grid/horizon, timer/burst, DNG/RAW, HDR, portrait/night/landscape/macro/food/document, dan UI untuk menelusuri hasil. Dukungan hardware perlu dideteksi sebelum fitur-fitur tersebut ditambahkan.
+Model hanya **mengurangi noise**; ia bukan super-resolution, deblur, sharpening, exposure/color correction, atau LUT. Foto diproses per tile 256×256 RGB [0,1] dengan overlap tepi, lalu dienkode sebagai JPEG kualitas 96. Foto terlalu besar bagi batas RAM aplikasi, kegagalan download, checksum, atau inferensi akan memakai original tanpa mengubahnya; output WorkManager mencatat `used_ai=false` dan alasan fallback. AI tidak menciptakan detail yang tak tertangkap sensor, dan belum ada pengujian visual pada perangkat fisik untuk versi ini.
+
+Capture meminta kualitas maksimal dan resolusi tertinggi yang didukung CameraX, tetapi fokus, lensa, gerakan tangan, cahaya rendah, sensor, atau batasan perangkat masih memengaruhi hasil. Kualitas aktual perlu diuji di ponsel target.
+
+Belum ada mode Pro/manual, ISO/shutter/WB, aspect selector, grid/horizon, timer/burst, RAW/DNG, HDR, portrait/night/macro/food/document, atau galeri yang menampilkan hasil.
 
 ## Build
 
-Gunakan Android Studio dengan JDK 17, Android SDK Platform 35 dan Gradle 8.9. Dari root: `gradle :app:testDebugUnitTest :app:assembleDebug`. APK debug akan berada di `app/build/outputs/apk/debug/app-debug.apk`.
+JDK 17, Android SDK Platform 35, Gradle 8.9: `gradle :app:testDebugUnitTest :app:assembleDebug`. Bobot diunduh saat runtime, jadi build CI tidak mengambil model. APK debug: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Struktur
 
-- `ui/`: app shell, navigasi, tema
-- `camera/`: CameraX preview/capture
-- `processing/`: kontrak pemroses, status, antrean WorkManager, ekspor MediaStore
+- `ui/`: shell, navigasi, tema
+- `camera/`: CameraX preview dan capture
+- `processing/`: interface/pemroses, status, antrean, MediaStore
 
-Lihat [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) untuk diagram alur dan langkah pengembangan.
+Lihat [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

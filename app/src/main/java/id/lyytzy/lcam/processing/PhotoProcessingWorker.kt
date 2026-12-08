@@ -28,18 +28,13 @@ class PhotoProcessingWorker(context: Context, params: WorkerParameters) : Corout
         setStage(ProcessingStage.COMPLETED)
         Result.success(androidx.work.workDataOf(KEY_OUTPUT_URI to uri.toString(), KEY_USED_AI to (result is ProcessingResult.Success && result.usedAi), KEY_FALLBACK_REASON to ((result as? ProcessingResult.Fallback)?.reason ?: "")))
     }
-
     private suspend fun setStage(stage: ProcessingStage) { setProgress(androidx.work.workDataOf(KEY_STAGE to stage.name)) }
-
     private fun publish(file: File): Uri? {
         val resolver = applicationContext.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "LCAM_${System.currentTimeMillis()}.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LCAM")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/LCAM"); put(MediaStore.Images.Media.IS_PENDING, 1) }
         }
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY) else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val uri = resolver.insert(collection, values) ?: return null
@@ -49,12 +44,8 @@ class PhotoProcessingWorker(context: Context, params: WorkerParameters) : Corout
             uri
         } catch (e: Exception) { resolver.delete(uri, null, null); null }
     }
-
     companion object {
-        const val KEY_ORIGINAL = "original_path"
-        const val KEY_OUTPUT_URI = "output_uri"
-        const val KEY_STAGE = "processing_stage"
-        const val KEY_USED_AI = "used_ai"
-        const val KEY_FALLBACK_REASON = "fallback_reason"
+        const val KEY_ORIGINAL = "original_path"; const val KEY_OUTPUT_URI = "output_uri"; const val KEY_STAGE = "processing_stage"
+        const val KEY_USED_AI = "used_ai"; const val KEY_FALLBACK_REASON = "fallback_reason"
     }
 }
